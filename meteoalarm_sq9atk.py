@@ -1,9 +1,11 @@
 #!/usr/bin/python -tt
 # -*- coding: utf-8 -*-
 
+import os
 import re
 import logging
 import socket
+import tempfile
 import requests
 
 from pprint import pprint
@@ -18,6 +20,7 @@ class MeteoalarmSq9atk(SR0WXModule):
         self.__language = language
         self.__region_id = region_id
         self.__logger = logging.getLogger(__name__)
+        self.__verify_bundle = None
 
         self.__levels = { '1' : 'niski', '2' : 'sredni', '3' : 'wysoki' }
         self.__regions = {
@@ -36,10 +39,35 @@ class MeteoalarmSq9atk(SR0WXModule):
             'o13': 'silny_wiatr',           'o12': 'wysokie_temperatury',   'o14': 'zawieje_sniezne'
         }
 
+    def __verifyBundle(self):
+        # Serwer wysyła sam certyfikat strony. YE2 i cross-podpisany Root YE
+        # trzeba dołożyć do systemowych CA, inaczej requests odrzuca połączenie.
+        if self.__verify_bundle:
+            return self.__verify_bundle
+
+        here = os.path.dirname(os.path.abspath(__file__))
+        extra = os.path.join(here, 'certs', 'letsencrypt-ye.pem')
+        system = '/etc/ssl/certs/ca-certificates.crt'
+        fd, path = tempfile.mkstemp(prefix='sr0wx-ca-', suffix='.pem')
+        try:
+            with os.fdopen(fd, 'wb') as out:
+                for src in (system, extra):
+                    with open(src, 'rb') as inp:
+                        data = inp.read()
+                    out.write(data)
+                    if not data.endswith(b'\n'):
+                        out.write(b'\n')
+        except:
+            os.unlink(path)
+            raise
+
+        self.__verify_bundle = path
+        return path
+
     def getHtmlFromUrl(self, url):
         try:
             self.__logger.info("::: Odpytuję adres: " + url)
-            resp = requests.get(url, timeout=8)
+            resp = requests.get(url, timeout=8, verify=self.__verifyBundle())
             if resp.status_code != 200:
                 self.__logger.error("::: Data response code error - %s \n" % resp.status_code)
                 return ''
